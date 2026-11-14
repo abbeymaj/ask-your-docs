@@ -1,0 +1,12 @@
+pypdf
+docx2txt
+langchain
+pytest
+langchain-groq
+langchain-google-genai
+langchain-chroma
+langchain-community
+langchain-text-splitters
+streamlit
+streamlit-extras
+-e .
