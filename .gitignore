@@ -226,3 +226,8 @@ LOG_FILE_PATH
 
 # vscode 
 .vscode/
+
+# Generated stores and source documents
+artifacts/
+data/documents/*
+!data/documents/.gitkeep
