@@ -68,21 +68,37 @@ def ingest_data(config: DocstoreConfig = DocstoreConfig()):
         if not all_granular_chunks:
             raise ValueError(f"No text could be extracted from {config.documents_dir}")
         
-        # Clearing the old data, so that re-running does not create duplicates
-        retriever.vectorstore.reset_collection()
-        retriever.docstore.mdelete(list(retriever.docstore.yield_keys()))
+        # Noting the old data, which is only removed once the new data is safely stored
+        old_child_ids = retriever.vectorstore.get(include=[])["ids"]
+        old_parent_ids = list(retriever.docstore.yield_keys())
         
-        # Ingesting the granular chunks in batches, as Chroma limits the size of each insert
+        # Chroma limits the size of each insert and delete, so both are done in batches
         batch_size = 1000
-        for start in range(0, len(all_granular_chunks), batch_size):
-            retriever.vectorstore.add_documents(
-                all_granular_chunks[start:start + batch_size]
+        new_child_ids = []
+        try:
+            # Ingesting the coarse chunks in the document store
+            retriever.docstore.mset(
+                list(zip(coarse_chunk_ids, coarse_chunks))
             )
+            
+            # Ingesting the granular chunks in the vector store
+            for start in range(0, len(all_granular_chunks), batch_size):
+                new_child_ids.extend(
+                    retriever.vectorstore.add_documents(
+                        all_granular_chunks[start:start + batch_size]
+                    )
+                )
+        except Exception:
+            # Removing the partly ingested data, so that only the old data remains
+            for start in range(0, len(new_child_ids), batch_size):
+                retriever.vectorstore.delete(new_child_ids[start:start + batch_size])
+            retriever.docstore.mdelete(coarse_chunk_ids)
+            raise
         
-        # Ingesting the coarse chunks in the document store
-        retriever.docstore.mset(
-            list(zip(coarse_chunk_ids, coarse_chunks))
-        )
+        # Removing the old data, so that re-running does not create duplicates
+        for start in range(0, len(old_child_ids), batch_size):
+            retriever.vectorstore.delete(old_child_ids[start:start + batch_size])
+        retriever.docstore.mdelete(old_parent_ids)
         
     except Exception as e:
         raise CustomException(e, sys) from e
