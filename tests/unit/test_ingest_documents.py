@@ -111,7 +111,7 @@ def test_load_documents_ignores_extension_case(tmp_path, file_name):
 @pytest.mark.unit
 @pytest.mark.parametrize("file_name", ["sample.doc", "sample.md", "sample"])
 def test_load_documents_rejects_unsupported_extension(tmp_path, file_name):
-    with pytest.raises(ValueError, match="Unsupported file extension"):
+    with pytest.raises(CustomException, match="Unsupported file extension"):
         DocumentLoader(tmp_path / file_name).load_documents()
 
 

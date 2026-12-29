@@ -45,3 +45,24 @@ def create_rewrite_node(llm):
             raise CustomException(e, sys) from e
     
     return rewrite_question
+
+# Creating the node to retrieve context from the Chroma vector store
+def create_context_retrieval_node(retriever):
+    def retrieve_context(state: RAGState):
+        """
+        This function retrieves context from the Chroma vector store based on the 
+        refined question in the State.
+        """
+        try:
+            # Fetching the refined question from the state
+            refined_question = state["refined_question"]
+            
+            # Retrieving the context from the Chroma vector store
+            context = retriever.invoke(refined_question)
+            
+            return {"context": context}
+        
+        except Exception as e:
+            raise CustomException(e, sys) from e
+    
+    return retrieve_context
