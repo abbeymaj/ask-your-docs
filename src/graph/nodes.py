@@ -1,6 +1,9 @@
 # Importing packages
 import sys
 from langchain_core.output_parsers import StrOutputParser
+from langchain_community.chat_message_histories import ChatMessageHistory
+from langchain_core.runnables import RunnableConfig
+from src.utils import format_docs
 from src.graph.state import RAGState
 from src.prompts.rag_prompts import REWRITE_PROMPT_TEMPLATE
 from src.exception import CustomException
@@ -48,6 +51,22 @@ def create_rewrite_node(llm):
 
 # Creating the node to retrieve context from the Chroma vector store
 def create_context_retrieval_node(retriever):
+    """
+    This function creates the node that is response for retrieving the context from the 
+    Chroma vector store, based on the refined question in the State.
+    The node will update the "context" in the State.
+    ==============================================================================
+    --------------
+    Parameters:
+    --------------
+    retriever: The retriever used to fetch context from the Chroma vector store.
+    
+    --------------
+    Returns:
+    --------------
+    retrieve_context: The created context retrieval node.
+    ==============================================================================
+    """
     def retrieve_context(state: RAGState):
         """
         This function retrieves context from the Chroma vector store based on the 
@@ -66,3 +85,73 @@ def create_context_retrieval_node(retriever):
             raise CustomException(e, sys) from e
     
     return retrieve_context
+
+# Creating the response generation node
+def create_response_node(prompt, llm):
+    """
+    This function creates the node that is responsible for generating a response based on the
+    context and the original question in the State.
+    The node will update the "answer" in the State.
+    ==============================================================================
+    --------------
+    Parameters:
+    --------------
+    prompt: The prompt template used to generate the response.
+    llm: The language model used to generate the response.
+    
+    --------------
+    Returns:
+    --------------
+    generate_response: The created response generation node.
+    ==============================================================================
+    """
+    # Creating the response chain
+    response_chain = prompt | llm
+    
+    # Creating a store for the chat history of each session
+    session_histories: dict[str, ChatMessageHistory] = {}
+    
+    def generate_response(state: RAGState, config: RunnableConfig):
+        """
+        This function generates a response based on the context and the original question
+        in the State.
+        """
+        try:
+            # Fetching the original question and the context from the State.
+            original_question = state["question"]
+            docs = state["context"]
+            context = format_docs(docs)
+            
+            # Fetching the session ID, which keeps each user's chat history separate
+            configurable = config.get("configurable", {}) if config else {}
+            session_id = configurable.get("session_id")
+            if not session_id:
+                raise ValueError("A session_id is required in config['configurable']")
+            
+            if session_id not in session_histories:
+                session_histories[session_id] = ChatMessageHistory()
+                
+            chat_history_memory = session_histories[session_id]
+            
+            # Setting the variables for the response chain
+            variables = {
+                "retrieved_context": context,
+                "question": original_question,
+                "chat_history_messages": chat_history_memory.messages
+            }
+            
+            # Generating the response using the response chain and the variables
+            response = response_chain.invoke(variables)
+            answer = response.text
+            
+            # Persist the conversation in this session only
+            chat_history_memory.add_user_message(original_question)
+            chat_history_memory.add_ai_message(answer)
+            
+            return {"answer": answer}
+        
+        except Exception as e:
+            raise CustomException(e, sys) from e
+    
+    return generate_response
+        
