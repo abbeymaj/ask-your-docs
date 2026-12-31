@@ -4,6 +4,7 @@ import sys
 import uuid
 import pathlib
 from langchain_core.documents import Document
+from langchain_core.messages import AnyMessage, trim_messages
 from langchain_community.document_loaders import Docx2txtLoader
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_community.document_loaders import TextLoader
@@ -79,6 +80,44 @@ def format_docs(docs):
         
         return contents
     
+    except Exception as e:
+        raise CustomException(e, sys) from e
+
+# Setting the maximum size (in approximate tokens) of the chat history sent to the language models
+MAX_HISTORY_TOKENS = 2000
+
+# Creating a helper function to trim the chat history before passing it to the language models
+def trim_chat_history(messages: list[AnyMessage], max_tokens: int = MAX_HISTORY_TOKENS) -> list[AnyMessage]:
+    """
+    This helper function keeps the most recent messages that fit within the token limit
+    and drops the older ones. The list that is passed in is not changed.
+    ==============================================================================
+    --------------
+    Parameters:
+    --------------
+    messages: list[AnyMessage] - The full chat history, from oldest to newest.
+    max_tokens: int - The maximum number of (approximate) tokens to keep.
+
+    --------------
+    Returns:
+    --------------
+    trimmed: list[AnyMessage] - The most recent part of the chat history.
+    ==============================================================================
+    """
+    try:
+        trimmed = trim_messages(
+            messages,
+            max_tokens=max_tokens,
+            # Estimating the tokens from the text length, which avoids calling a model
+            token_counter="approximate",
+            # Keeping the newest messages
+            strategy="last",
+            # Starting on a user message, so that an answer is never kept without its question
+            start_on="human"
+        )
+
+        return trimmed
+
     except Exception as e:
         raise CustomException(e, sys) from e
 

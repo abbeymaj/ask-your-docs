@@ -1,9 +1,8 @@
 # Importing packages
 import sys
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
-from langchain_community.chat_message_histories import ChatMessageHistory
-from langchain_core.runnables import RunnableConfig
-from src.utils import format_docs
+from src.utils import format_docs, trim_chat_history
 from src.graph.state import RAGState
 from src.prompts.rag_prompts import REWRITE_PROMPT_TEMPLATE
 from src.exception import CustomException
@@ -39,8 +38,11 @@ def create_rewrite_node(llm):
             # Fetching the user's original question from the state
             question = state["question"]
             
-            # Rewriting the user's question using the rewrite chain
-            result = rewrite_chain.invoke({"question": question})
+            # Rewriting the user's question using the rewrite chain and the recent chat history
+            result = rewrite_chain.invoke({
+                "question": question,
+                "chat_history_messages": trim_chat_history(state.get("messages", []))
+            })
             
             return {"refined_question": result}
         
@@ -91,7 +93,7 @@ def create_response_node(prompt, llm):
     """
     This function creates the node that is responsible for generating a response based on the
     context and the original question in the State.
-    The node will update the "answer" in the State.
+    The node will update the "answer" in the State and add the turn to "messages".
     ==============================================================================
     --------------
     Parameters:
@@ -108,10 +110,7 @@ def create_response_node(prompt, llm):
     # Creating the response chain
     response_chain = prompt | llm
     
-    # Creating a store for the chat history of each session
-    session_histories: dict[str, ChatMessageHistory] = {}
-    
-    def generate_response(state: RAGState, config: RunnableConfig):
+    def generate_response(state: RAGState):
         """
         This function generates a response based on the context and the original question
         in the State.
@@ -122,33 +121,22 @@ def create_response_node(prompt, llm):
             docs = state["context"]
             context = format_docs(docs)
             
-            # Fetching the session ID, which keeps each user's chat history separate
-            configurable = config.get("configurable", {}) if config else {}
-            session_id = configurable.get("session_id")
-            if not session_id:
-                raise ValueError("A session_id is required in config['configurable']")
-            
-            if session_id not in session_histories:
-                session_histories[session_id] = ChatMessageHistory()
-                
-            chat_history_memory = session_histories[session_id]
-            
             # Setting the variables for the response chain
             variables = {
                 "retrieved_context": context,
                 "question": original_question,
-                "chat_history_messages": chat_history_memory.messages
+                "chat_history_messages": trim_chat_history(state.get("messages", []))
             }
             
             # Generating the response using the response chain and the variables
             response = response_chain.invoke(variables)
             answer = response.text
             
-            # Persist the conversation in this session only
-            chat_history_memory.add_user_message(original_question)
-            chat_history_memory.add_ai_message(answer)
-            
-            return {"answer": answer}
+            # Adding the completed turn to the chat history. A failed turn is never saved.
+            return {
+                "answer": answer,
+                "messages": [HumanMessage(original_question), AIMessage(answer)]
+            }
         
         except Exception as e:
             raise CustomException(e, sys) from e

@@ -1,6 +1,7 @@
 pypdf
 docx2txt
 langchain
+langgraph
 pytest
 langchain-groq
 langchain-google-genai

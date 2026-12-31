@@ -5,13 +5,17 @@ from langchain_core.prompts import ChatPromptTemplate
 # Creating the prompt template for question rewrite chain
 REWRITE_PROMPT = """
 You are a question rewriter that converts an input question into a better and more precise version,
-which is optimized for retrieval from a ChromaDB vectorstore. Look at the initial question and 
+which is optimized for retrieval from a ChromaDB vectorstore. Look at the initial question and
 formulate an improved question.
+Use the chat history to resolve references such as "it" or "that", so that the improved question
+can be understood on its own. If the question is unrelated to the history, ignore the history.
+Do NOT answer the question.
 Respond ONLY with the improved question. Do not include any preamble or explanation.
 """
 
 REWRITE_PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
     ("system", REWRITE_PROMPT),
+    ("placeholder", "{chat_history_messages}"),
     ("human", "{question}")
 ])
 

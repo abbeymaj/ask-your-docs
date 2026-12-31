@@ -1,7 +1,7 @@
 # Importing packages
 import pytest
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from src.exception import CustomException
@@ -107,24 +107,23 @@ def build_response_state(question="Original question"):
         "context": [Document(page_content="Document text", metadata={"source": "a.txt"})],
     }
 
-# Creating the config that carries the session ID
-def build_config(session_id):
-    return {"configurable": {"session_id": session_id}}
-
-# Verifying that the response is returned under the "answer" key
+# Verifying that the answer is returned and the turn is added to the chat history
 @pytest.mark.unit
 def test_generate_response_returns_answer():
     response_node, _ = build_response_node()
-    result = response_node(build_response_state(), build_config("A"))
+    result = response_node(build_response_state())
 
     # Comparing the whole dictionary also checks that no other State key is updated
-    assert result == {"answer": "Test answer"}
+    assert result == {
+        "answer": "Test answer",
+        "messages": [HumanMessage("Original question"), AIMessage("Test answer")],
+    }
 
 # Verifying that the context and the original question are passed to the language model
 @pytest.mark.unit
 def test_generate_response_sends_context_and_question_to_llm():
     response_node, calls = build_response_node()
-    response_node(build_response_state(), build_config("A"))
+    response_node(build_response_state())
 
     system_message, human_message = calls[0]
     assert "[Source:a.txt]\nDocument text" in system_message.content
@@ -133,66 +132,38 @@ def test_generate_response_sends_context_and_question_to_llm():
 # Verifying that the answer is a string when the model returns a list of content blocks
 @pytest.mark.unit
 def test_generate_response_converts_content_blocks_to_string():
-    response_node, calls = build_response_node([{"type": "text", "text": "Block answer"}])
-    result = response_node(build_response_state(), build_config("A"))
-    response_node(build_response_state(), build_config("A"))
+    response_node, _ = build_response_node([{"type": "text", "text": "Block answer"}])
+    result = response_node(build_response_state())
 
-    assert result == {"answer": "Block answer"}
-    # The chat history sent on the second turn should also hold the plain string
-    assert calls[1][2].content == "Block answer"
+    assert result["answer"] == "Block answer"
+    # The chat history should also hold the plain string
+    assert result["messages"][1].content == "Block answer"
 
-# Verifying that earlier turns in the same session are passed to the language model
+# Verifying that the chat history in the State is passed to the language model
 @pytest.mark.unit
-def test_generate_response_remembers_same_session():
+def test_generate_response_sends_history_to_llm():
     response_node, calls = build_response_node()
-    response_node(build_response_state("First question"), build_config("A"))
-    response_node(build_response_state("Second question"), build_config("A"))
+    state = build_response_state("Second question")
+    state["messages"] = [HumanMessage("First question"), AIMessage("First answer")]
+    response_node(state)
 
-    history = [(message.type, message.content) for message in calls[1][1:]]
+    history = [(message.type, message.content) for message in calls[0][1:]]
     assert history == [
         ("human", "First question"),
-        ("ai", "Test answer"),
+        ("ai", "First answer"),
         ("human", "Second question"),
     ]
 
-# Verifying that the chat history of one session is not visible to another session
+# Verifying that a language model failure is wrapped in a CustomException
 @pytest.mark.unit
-def test_generate_response_separates_sessions():
-    response_node, calls = build_response_node()
-    response_node(build_response_state("Question from A"), build_config("A"))
-    response_node(build_response_state("Question from B"), build_config("B"))
+def test_generate_response_raises_custom_exception():
+    def failing_llm(prompt):
+        raise ValueError("model unavailable")
 
-    assert [message.content for message in calls[1][1:]] == ["Question from B"]
-
-# Verifying that a missing session ID raises an error before the language model is called
-@pytest.mark.unit
-@pytest.mark.parametrize("config", [None, {}, {"configurable": {}}, build_config("")])
-def test_generate_response_requires_session_id(config):
-    response_node, calls = build_response_node()
+    response_node = create_response_node(ANSWER_PROMPT_TEMPLATE, RunnableLambda(failing_llm))
 
     with pytest.raises(CustomException) as exc_info:
-        response_node(build_response_state(), config)
-
-    assert "session_id is required" in str(exc_info.value)
-    assert calls == []
-
-# Verifying that a failed turn is wrapped in a CustomException and not saved to the history
-@pytest.mark.unit
-def test_generate_response_failure_is_not_saved():
-    calls = []
-
-    def flaky_llm(prompt):
-        calls.append(prompt.to_messages())
-        if len(calls) == 1:
-            raise ValueError("model unavailable")
-        return AIMessage(content="Test answer")
-
-    response_node = create_response_node(ANSWER_PROMPT_TEMPLATE, RunnableLambda(flaky_llm))
-
-    with pytest.raises(CustomException) as exc_info:
-        response_node(build_response_state("Failed question"), build_config("A"))
-    response_node(build_response_state("Second question"), build_config("A"))
+        response_node(build_response_state())
 
     assert "model unavailable" in str(exc_info.value)
     assert isinstance(exc_info.value.__cause__, ValueError)
-    assert [message.content for message in calls[1][1:]] == ["Second question"]
